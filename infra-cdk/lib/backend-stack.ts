@@ -9,7 +9,6 @@ import * as logs from "aws-cdk-lib/aws-logs"
 import * as s3 from "aws-cdk-lib/aws-s3"
 import * as agentcore from "@aws-cdk/aws-bedrock-agentcore-alpha"
 import * as bedrockagentcore from "aws-cdk-lib/aws-bedrockagentcore"
-import { PythonFunction } from "@aws-cdk/aws-lambda-python-alpha"
 import * as lambda from "aws-cdk-lib/aws-lambda"
 import * as ecr_assets from "aws-cdk-lib/aws-ecr-assets"
 import * as cr from "aws-cdk-lib/custom-resources"
@@ -117,6 +116,8 @@ export class BackendStack extends cdk.NestedStack {
     // Create the agent runtime artifact based on deployment type
     let agentRuntimeArtifact: agentcore.AgentRuntimeArtifact
     let zipPackagerResource: cdk.CustomResource | undefined
+    // Track the CodeBuild trigger so the Runtime waits for the image to be built.
+    let codeBuildTriggerResource: cdk.CustomResource | undefined
 
     if (deploymentType === "zip") {
       // ZIP DEPLOYMENT: Use Lambda to package and upload to S3 (no Docker required)
@@ -455,11 +456,14 @@ export class BackendStack extends cdk.NestedStack {
     feedbackTable: dynamodb.Table
   ): void {
     // Create Lambda function for feedback using Python
-    const feedbackLambda = new PythonFunction(this, "FeedbackLambda", {
+    // Using regular Function instead of PythonFunction to avoid Docker bundling
+    // since this Lambda has no external dependencies (Powertools is provided via layer)
+    const feedbackLambda = new lambda.Function(this, "FeedbackLambda", {
       functionName: `${config.stack_name_base}-feedback`,
       runtime: lambda.Runtime.PYTHON_3_13,
-      entry: path.join(__dirname, "..", "lambdas", "feedback"),
-      handler: "handler",
+      architecture: lambda.Architecture.ARM_64,
+      code: lambda.Code.fromAsset(path.join(__dirname, "..", "lambdas", "feedback")),
+      handler: "index.handler",
       environment: {
         TABLE_NAME: feedbackTable.tableName,
         CORS_ALLOWED_ORIGINS: `${frontendUrl},http://localhost:3000`,
